@@ -362,6 +362,15 @@ def delete_series(req: RetryFailedRequest):
     count = delete_clips_by_series(req.series_title)
     return {"status": "ok", "deleted_count": count}
 
+@app.post("/api/r2/force-sync-metadata")
+def api_force_sync_r2_metadata():
+    """Tự động kiểm tra, trích xuất poster và đẩy đủ file .meta.json + poster lên R2 cho mọi clip."""
+    from scripts.force_sync_r2_metadata import force_sync_all_metadata_and_posters
+    import threading
+    thread = threading.Thread(target=force_sync_all_metadata_and_posters, daemon=True)
+    thread.start()
+    return {"status": "ok", "message": "Đang chạy tiến trình đồng bộ toàn bộ poster và .meta.json lên Cloudflare R2..."}
+
 # Serve Static UI
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
