@@ -101,7 +101,34 @@ def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
     video_url = upload_file_to_r2(local_video, video_key, content_type="video/mp4")
     log(f"✓ Video đã lên R2: {video_url}")
 
-    # 2. Upload Poster (nếu có thumbnail)
+    # 2. Upload Metadata JSON (Để BE web phim đọc trực tiếp từ R2 lưu vào DB)
+    meta_key = f"raw/crawler/{platform}/{ext_id}.meta.json"
+    try:
+        client, cfg = get_s3_client()
+        meta_dict = {
+            "id": ext_id,
+            "title": clip.get("title") or "Episode",
+            "episode": clip.get("episode_number"),
+            "series_title": clip.get("series_title") or "Drama Series",
+            "platform": platform,
+            "duration_seconds": clip.get("duration_seconds") or 0,
+            "source_url": clip.get("source_url") or "",
+            "video_key": video_key,
+            "video_url": video_url,
+            "aspect_ratio": clip.get("aspect_ratio") or "9:16",
+            "file_size_bytes": clip.get("file_size_bytes") or os.path.getsize(local_video)
+        }
+        client.put_object(
+            Bucket=cfg["bucket_name"],
+            Key=meta_key,
+            Body=json.dumps(meta_dict, ensure_ascii=False, indent=2).encode('utf-8'),
+            ContentType="application/json"
+        )
+        log(f"✓ Metadata JSON đã lên R2: {meta_key}")
+    except Exception as me:
+        log(f"Cảnh báo upload metadata JSON: {me}")
+
+    # 3. Upload Poster (nếu có thumbnail)
     poster_key = None
     poster_url = None
     local_poster = clip.get("local_poster_path")
