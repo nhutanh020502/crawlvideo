@@ -1,10 +1,74 @@
 import os
+import json
+import re
+import unicodedata
 import boto3
 import urllib.request
 import mimetypes
 from botocore.config import Config
 from .config import load_r2_config
 from .database import update_clip_storage, get_clip_by_id
+
+def slugify(text: str) -> str:
+    """Chuyển text tiếng Việt/Unicode có dấu thành slug không dấu an toàn (kebab-case)."""
+    if not text:
+        return "drama-series"
+    # Chuẩn hóa unicode tiếng Việt
+    text = unicodedata.normalize('NFD', text)
+    text = ''.join([c for c in text if unicodedata.category(c) != 'Mn'])
+    text = text.replace('đ', 'd').replace('Đ', 'd')
+    # Xóa ký tự đặc biệt
+    text = re.sub(r'[^a-zA-Z0-9\s-]', '', text)
+    # Gộp khoảng trắng thành dấu gạch nối
+    text = re.sub(r'[\s_]+', '-', text).strip('-').lower()
+    return text or "drama-series"
+
+def detect_language_country(text: str) -> tuple:
+    """Tự động nhận diện ngôn ngữ và quốc gia dựa trên ký tự."""
+    if not text:
+        return "vi", "VN"
+    # Tiếng Nhật (Hiragana / Katakana)
+    if re.search(r'[\u3040-\u309F\u30A0-\u30FF]', text):
+        return "ja", "JP"
+    # Tiếng Trung (Hanzi)
+    if re.search(r'[\u4E00-\u9FFF]', text):
+        return "zh", "CN"
+    # Mặc định tiếng Việt
+    return "vi", "VN"
+
+def extract_genres_and_tags(title: str, series_title: str = "", raw_desc: str = "") -> tuple:
+    """Trích xuất thể loại (genres) và thẻ (tags) từ tiêu đề và mô tả."""
+    combined = f"{title or ''} {series_title or ''} {raw_desc or ''}".lower()
+    
+    genre_keywords = {
+        "Ngôn Tình": ["ngôn tình", "tình yêu", "yêu đương", "hẹn hò", "tình cảm", "cưới trước yêu sau", "hôn nhân"],
+        "Tổng Tài": ["tổng tài", "chủ tịch", "tổng giám đốc", "giám đốc", "bá đạo"],
+        "Cổ Trang": ["cổ trang", "xuyên không", "hoàng đế", "vương gia", "hoàng phi", "thần thoại", "tu tiên"],
+        "Hài Hước": ["hài hước", "vui nhộn", "cười", "hài kịch", "bựa"],
+        "Kịch Tính / Drama": ["drama", "drama ngắn", "mẹ chồng", "con dâu", "trả thù", "phản bội", "ngoại tình", "tiểu tam"],
+        "Học Đường": ["học đường", "thanh xuân", "vườn trường", "học sinh", "sinh viên"],
+        "Gia Đình": ["gia đình", "mẹ chồng", "cha mẹ", "con cái", "gia tộc"],
+        "Hành Động": ["hành động", "sát thủ", "võ thuật", "đánh nhau"],
+        "Kinh Dị / Bí Ẩn": ["kinh dị", "ma quái", "bí ẩn", "trinh thám", "ly kỳ"]
+    }
+
+    genres = []
+    for genre, kw_list in genre_keywords.items():
+        if any(kw in combined for kw in kw_list):
+            genres.append(genre)
+    
+    if not genres:
+        genres = ["Drama", "Phim Ngắn"]
+
+    # Extract tags (#hashtag)
+    raw_tags = re.findall(r'#(\w+)', combined)
+    tags = [f"#{t}" for t in raw_tags]
+    default_tags = ["#drama", "#phimngan", "#tiktokdrama"]
+    for dt in default_tags:
+        if dt not in tags:
+            tags.append(dt)
+
+    return genres, tags[:8]
 
 def get_s3_client():
     cfg = load_r2_config()
@@ -101,34 +165,7 @@ def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
     video_url = upload_file_to_r2(local_video, video_key, content_type="video/mp4")
     log(f"✓ Video đã lên R2: {video_url}")
 
-    # 2. Upload Metadata JSON (Để BE web phim đọc trực tiếp từ R2 lưu vào DB)
-    meta_key = f"raw/crawler/{platform}/{ext_id}.meta.json"
-    try:
-        client, cfg = get_s3_client()
-        meta_dict = {
-            "id": ext_id,
-            "title": clip.get("title") or "Episode",
-            "episode": clip.get("episode_number"),
-            "series_title": clip.get("series_title") or "Drama Series",
-            "platform": platform,
-            "duration_seconds": clip.get("duration_seconds") or 0,
-            "source_url": clip.get("source_url") or "",
-            "video_key": video_key,
-            "video_url": video_url,
-            "aspect_ratio": clip.get("aspect_ratio") or "9:16",
-            "file_size_bytes": clip.get("file_size_bytes") or os.path.getsize(local_video)
-        }
-        client.put_object(
-            Bucket=cfg["bucket_name"],
-            Key=meta_key,
-            Body=json.dumps(meta_dict, ensure_ascii=False, indent=2).encode('utf-8'),
-            ContentType="application/json"
-        )
-        log(f"✓ Metadata JSON đã lên R2: {meta_key}")
-    except Exception as me:
-        log(f"Cảnh báo upload metadata JSON: {me}")
-
-    # 3. Upload Poster (nếu có thumbnail)
+    # 2. Upload Poster (nếu có thumbnail hoặc file ảnh cục bộ)
     poster_key = None
     poster_url = None
     local_poster = clip.get("local_poster_path")
@@ -137,7 +174,6 @@ def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
     if not local_poster or not os.path.exists(local_poster):
         meta = {}
         try:
-            import json
             meta = json.loads(clip.get("metadata") or "{}")
         except Exception:
             pass
@@ -159,6 +195,50 @@ def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
             log(f"✓ Poster đã lên R2: {poster_url}")
         except Exception as e:
             log(f"Lỗi upload poster: {e}")
+
+    # 3. Chuẩn hóa metadata (slug, genres, tags, synopsis, language, country, poster)
+    series_title = clip.get("series_title") or "Drama Series"
+    series_slug = slugify(series_title)
+    clip_title = clip.get("title") or f"Tập {clip.get('episode_number') or 1}"
+    raw_desc = clip.get("description") or ""
+    synopsis = raw_desc or f"{series_title} - {clip_title}"
+    lang, country = detect_language_country(f"{series_title} {clip_title}")
+    genres, tags = extract_genres_and_tags(clip_title, series_title, raw_desc)
+
+    # 4. Upload Metadata JSON (Để BE web phim đọc trực tiếp từ R2 lưu vào DB)
+    meta_key = f"raw/crawler/{platform}/{ext_id}.meta.json"
+    try:
+        client, cfg = get_s3_client()
+        meta_dict = {
+            "id": ext_id,
+            "title": clip_title,
+            "episode": clip.get("episode_number"),
+            "series_title": series_title,
+            "series_slug": series_slug,
+            "platform": platform,
+            "duration_seconds": clip.get("duration_seconds") or 0,
+            "source_url": clip.get("source_url") or "",
+            "video_key": video_key,
+            "video_url": video_url,
+            "poster_key": poster_key,
+            "poster_url": poster_url,
+            "aspect_ratio": clip.get("aspect_ratio") or "9:16",
+            "file_size_bytes": clip.get("file_size_bytes") or os.path.getsize(local_video),
+            "genres": genres,
+            "tags": tags,
+            "synopsis": synopsis,
+            "language": lang,
+            "country": country
+        }
+        client.put_object(
+            Bucket=cfg["bucket_name"],
+            Key=meta_key,
+            Body=json.dumps(meta_dict, ensure_ascii=False, indent=2).encode('utf-8'),
+            ContentType="application/json"
+        )
+        log(f"✓ Metadata JSON đã lên R2: {meta_key}")
+    except Exception as me:
+        log(f"Cảnh báo upload metadata JSON: {me}")
 
     # 3. Update DB
     update_clip_storage(

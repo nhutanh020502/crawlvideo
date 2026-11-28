@@ -408,18 +408,31 @@ async def download_tiktok_batch_async(items, series_title: str, max_size_mb: flo
                 item["progress"] = 100
                 item["file_path"] = out_path
 
-                # Lưu metadata
+                # Lưu metadata phong phú (genres, tags, series_slug, poster, synopsis, v.v.)
+                from .r2_storage import slugify, detect_language_country, extract_genres_and_tags
                 meta_path = out_path.replace(".mp4", ".meta.json")
+                s_slug = slugify(series_title)
+                s_lang, s_country = detect_language_country(f"{series_title} {item['title']}")
+                s_genres, s_tags = extract_genres_and_tags(item["title"], series_title, item.get("description", ""))
+                s_synopsis = item.get("description") or f"{series_title} - {item['title']}"
+
                 meta_data = {
                     "id": item["id"],
                     "title": item["title"],
                     "episode": ep_num,
                     "series_title": series_title,
+                    "series_slug": s_slug,
                     "platform": "tiktok",
                     "size_bytes": file_size,
                     "duration": item.get("duration", 0),
                     "channel": item.get("channel", ""),
                     "url": item["url"],
+                    "thumbnail": item.get("thumbnail", ""),
+                    "genres": s_genres,
+                    "tags": s_tags,
+                    "synopsis": s_synopsis,
+                    "language": s_lang,
+                    "country": s_country,
                     "crawled_at": datetime.now().isoformat()
                 }
                 with open(meta_path, "w", encoding="utf-8") as mf:
@@ -433,7 +446,7 @@ async def download_tiktok_batch_async(items, series_title: str, max_size_mb: flo
                     external_id=str(item["id"]),
                     source_url=item["url"],
                     title=item["title"],
-                    description=item.get("description", ""),
+                    description=s_synopsis,
                     series_title=series_title,
                     episode_number=ep_num,
                     duration_seconds=item.get("duration", 0),
