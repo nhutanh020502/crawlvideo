@@ -187,6 +187,27 @@ def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
             except Exception as e:
                 log(f"Không thể tải ảnh bìa tạm: {e}")
 
+    # Fallback tối thượng: Nếu không có ảnh bìa từ TikTok -> Dùng OpenCV chụp 1 frame video làm poster
+    if not local_poster or not os.path.exists(local_poster):
+        try:
+            import cv2
+            cap = cv2.VideoCapture(local_video)
+            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(fps * 1.0))
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ret, frame = cap.read()
+            cap.release()
+            if ret and frame is not None:
+                temp_poster = local_video.rsplit(".", 1)[0] + ".poster.jpg"
+                cv2.imwrite(temp_poster, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                if os.path.exists(temp_poster):
+                    local_poster = temp_poster
+                    log(f"✓ Đã tự động trích xuất frame video làm poster tập {clip.get('episode_number') or 1}.")
+        except Exception as fe:
+            log(f"Cảnh báo trích xuất poster frame: {fe}")
+
     if local_poster and os.path.exists(local_poster):
         poster_key = f"posters/crawler/{platform}/{ext_id}.jpg"
         log(f"Đang đẩy poster -> {poster_key}...")

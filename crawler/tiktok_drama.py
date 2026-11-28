@@ -276,12 +276,63 @@ async def download_tiktok_batch_async(items, series_title: str, max_size_mb: flo
             filename = f"{ep_prefix}{item['id']}_{clean_title}.mp4"
             out_path = os.path.join(target_dir, filename)
 
-            # Kiểm tra nếu file đã có sẵn
+            # Kiểm tra nếu file đã có sẵn trên ổ cứng
             if os.path.exists(out_path) and os.path.getsize(out_path) > 100000:
-                log(f"Bỏ qua tập {ep_num or idx} vì file đã tồn tại trên ổ cứng.")
+                log(f"File video tập {ep_num or idx} đã có sẵn trên máy ({round(os.path.getsize(out_path)/(1024*1024), 2)} MB).")
                 item["status"] = "success"
                 item["progress"] = 100
                 item["file_path"] = out_path
+
+                # Vẫn đảm bảo đẩy đủ video, poster và .meta.json lên Cloudflare R2 nếu được cấu hình
+                from .config import load_r2_config
+                from .r2_storage import upload_clip_to_r2, slugify, detect_language_country, extract_genres_and_tags
+                r2_cfg = load_r2_config()
+                if r2_cfg.get("auto_upload"):
+                    try:
+                        s_slug = slugify(series_title)
+                        s_lang, s_country = detect_language_country(f"{series_title} {item['title']}")
+                        s_genres, s_tags = extract_genres_and_tags(item["title"], series_title, item.get("description", ""))
+                        meta_data = {
+                            "id": item["id"],
+                            "title": item["title"],
+                            "episode": ep_num,
+                            "series_title": series_title,
+                            "series_slug": s_slug,
+                            "platform": "tiktok",
+                            "size_bytes": os.path.getsize(out_path),
+                            "duration": item.get("duration", 0),
+                            "channel": item.get("channel", ""),
+                            "url": item["url"],
+                            "thumbnail": item.get("thumbnail", ""),
+                            "genres": s_genres,
+                            "tags": s_tags,
+                            "synopsis": item.get("description") or f"{series_title} - {item['title']} (Tập {ep_num or idx})",
+                            "language": s_lang,
+                            "country": s_country,
+                            "crawled_at": datetime.now().isoformat()
+                        }
+                        clip_id = upsert_crawled_clip(
+                            platform="TIKTOK",
+                            external_id=str(item["id"]),
+                            source_url=item["url"],
+                            title=item["title"],
+                            description=meta_data["synopsis"],
+                            series_title=series_title,
+                            episode_number=ep_num,
+                            duration_seconds=item.get("duration", 0),
+                            aspect_ratio="9:16",
+                            status="FETCHED",
+                            local_video_path=out_path,
+                            local_poster_path="",
+                            file_size_bytes=os.path.getsize(out_path),
+                            metadata=meta_data
+                        )
+                        r2_res = upload_clip_to_r2(clip_id, log_cb=log)
+                        item["r2_url"] = r2_res.get("video_url")
+                        if r2_cfg.get("delete_local_after_upload") and os.path.exists(out_path):
+                            os.remove(out_path)
+                    except Exception as err:
+                        log(f"Cảnh báo kiểm tra đồng bộ R2 tập {ep_num or idx}: {err}")
                 continue
 
             item["status"] = "downloading"
