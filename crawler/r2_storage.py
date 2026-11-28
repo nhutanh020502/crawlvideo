@@ -1,0 +1,153 @@
+import os
+import boto3
+import urllib.request
+import mimetypes
+from botocore.config import Config
+from .config import load_r2_config
+from .database import update_clip_storage, get_clip_by_id
+
+def get_s3_client():
+    cfg = load_r2_config()
+    client = boto3.client(
+        's3',
+        endpoint_url=cfg["endpoint_url"],
+        aws_access_key_id=cfg["access_key_id"],
+        aws_secret_access_key=cfg["secret_access_key"],
+        region_name='auto',
+        config=Config(
+            signature_version='s3v4',
+            retries={'max_attempts': 3, 'mode': 'standard'}
+        )
+    )
+    return client, cfg
+
+def test_r2_connection() -> dict:
+    """Kiểm tra kết nối và quyền đọc/ghi bucket R2."""
+    try:
+        client, cfg = get_s3_client()
+        bucket = cfg["bucket_name"]
+        resp = client.list_objects_v2(Bucket=bucket, MaxKeys=1)
+        return {
+            "success": True,
+            "bucket": bucket,
+            "message": f"Kết nối R2 thành công đến bucket '{bucket}'."
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "message": f"Lỗi kết nối Cloudflare R2: {str(e)}"
+        }
+
+def upload_file_to_r2(local_path: str, storage_key: str, content_type: str = None) -> str:
+    """Tải một file từ máy tính lên Cloudflare R2 và trả về URL công khai."""
+    if not os.path.exists(local_path):
+        raise FileNotFoundError(f"Không tìm thấy file: {local_path}")
+    
+    client, cfg = get_s3_client()
+    bucket = cfg["bucket_name"]
+
+    if not content_type:
+        content_type, _ = mimetypes.guess_type(local_path)
+        content_type = content_type or "application/octet-stream"
+
+    file_size = os.path.getsize(local_path)
+
+    extra_args = {
+        'ContentType': content_type
+    }
+
+    client.upload_file(
+        Filename=local_path,
+        Bucket=bucket,
+        Key=storage_key,
+        ExtraArgs=extra_args
+    )
+
+    public_domain = cfg.get("public_domain", "").rstrip("/")
+    if public_domain:
+        return f"{public_domain}/{storage_key}"
+    return f"{cfg['endpoint_url']}/{bucket}/{storage_key}"
+
+def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
+    """
+    Tải cả video MP4 và poster của một clip lên Cloudflare R2:
+    - Video -> raw/crawler/{platform}/{external_id}.mp4
+    - Poster -> posters/crawler/{platform}/{external_id}.jpg
+    Sau khi tải xong, cập nhật trạng thái UPLOADED vào database.
+    """
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+        else:
+            print(f"[R2 Uploader] {msg}")
+
+    clip = get_clip_by_id(clip_id)
+    if not clip:
+        raise ValueError(f"Không tìm thấy clip id: {clip_id}")
+
+    platform = (clip.get("platform") or "unknown").lower()
+    ext_id = clip.get("external_id") or clip["id"]
+    local_video = clip.get("local_video_path")
+
+    if not local_video or not os.path.exists(local_video):
+        raise FileNotFoundError(f"File video cục bộ không tồn tại: {local_video}")
+
+    log(f"Bắt đầu tải clip [{clip.get('title')}] lên Cloudflare R2...")
+
+    # 1. Upload Video
+    video_key = f"raw/crawler/{platform}/{ext_id}.mp4"
+    log(f"Đang đẩy video MP4 -> {video_key} ({round(os.path.getsize(local_video)/(1024*1024), 2)} MB)...")
+    video_url = upload_file_to_r2(local_video, video_key, content_type="video/mp4")
+    log(f"✓ Video đã lên R2: {video_url}")
+
+    # 2. Upload Poster (nếu có thumbnail)
+    poster_key = None
+    poster_url = None
+    local_poster = clip.get("local_poster_path")
+
+    # Nếu chưa có poster cục bộ nhưng có thumbnail url trong metadata -> tải về tạm rồi đẩy lên
+    if not local_poster or not os.path.exists(local_poster):
+        meta = {}
+        try:
+            import json
+            meta = json.loads(clip.get("metadata") or "{}")
+        except Exception:
+            pass
+        thumb_url = meta.get("thumbnail") or meta.get("cover")
+        if thumb_url and thumb_url.startswith("http"):
+            try:
+                temp_poster = local_video.rsplit(".", 1)[0] + ".poster.jpg"
+                urllib.request.urlretrieve(thumb_url, temp_poster)
+                if os.path.exists(temp_poster):
+                    local_poster = temp_poster
+            except Exception as e:
+                log(f"Không thể tải ảnh bìa tạm: {e}")
+
+    if local_poster and os.path.exists(local_poster):
+        poster_key = f"posters/crawler/{platform}/{ext_id}.jpg"
+        log(f"Đang đẩy poster -> {poster_key}...")
+        try:
+            poster_url = upload_file_to_r2(local_poster, poster_key, content_type="image/jpeg")
+            log(f"✓ Poster đã lên R2: {poster_url}")
+        except Exception as e:
+            log(f"Lỗi upload poster: {e}")
+
+    # 3. Update DB
+    update_clip_storage(
+        clip_id=clip_id,
+        storage_video_key=video_key,
+        storage_poster_key=poster_key,
+        status="UPLOADED"
+    )
+
+    log(f"✓ Hoàn tất đưa video [{ext_id}] lên Cloudflare R2! Trạng thái: UPLOADED")
+
+    return {
+        "clip_id": clip_id,
+        "storage_video_key": video_key,
+        "storage_poster_key": poster_key,
+        "video_url": video_url,
+        "poster_url": poster_url,
+        "status": "UPLOADED"
+    }

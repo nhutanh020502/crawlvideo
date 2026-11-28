@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Video Crawler & R2 Storage Hub</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            zinc: {
+              850: '#1f1f23',
+              950: '#09090b',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #09090b; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- Header -->
+  <header class="border-b border-zinc-800 bg-zinc-900/60 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <i data-lucide="clapperboard" class="w-5 h-5 text-white"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-sm leading-tight flex items-center gap-2">
+            <span>AI Video Crawler & Cloud Hub</span>
+            <span class="text-[10px] font-semibold uppercase bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded-full">Pro</span>
+          </h1>
+          <p class="text-xs text-zinc-400">Tự động quét, tải phim bộ & đẩy thẳng lên Cloudflare R2 CDN</p>
+        </div>
+      </div>
+
+      <!-- Quick stats & actions -->
+      <div class="flex items-center gap-2.5">
+        <!-- TikTok Auth Status & Login Button -->
+        <div id="tiktok-auth-container" class="flex items-center gap-1.5 text-xs bg-zinc-800/80 px-2.5 py-1.5 rounded-lg border border-zinc-700">
+          <div id="tiktok-auth-dot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></div>
+          <span id="tiktok-auth-label" class="text-zinc-300 font-medium">Kiểm tra TikTok...</span>
+          <button id="btn-tiktok-login" onclick="openTikTokModal()" class="ml-1 bg-rose-600 hover:bg-rose-500 text-white font-bold px-2 py-0.5 rounded text-[11px] flex items-center gap-1 transition" title="Mở cài đặt và trích xuất Cookie TikTok">
+            <i data-lucide="key" class="w-3 h-3"></i> Cookie TikTok
+          </button>
+          <button id="btn-tiktok-logout" onclick="logoutTikTok()" class="hidden text-zinc-400 hover:text-zinc-200 text-[10px] ml-1 underline">Đăng xuất</button>
+        </div>
+
+        <div class="hidden md:flex items-center gap-3 text-xs bg-zinc-800/60 px-3 py-1.5 rounded-lg border border-zinc-700/50">
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span class="text-zinc-400">Kho video:</span>
+            <span id="stat-count" class="font-bold text-zinc-200">0</span>
+          </div>
+          <span class="text-zinc-600">|</span>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
+            <span class="text-zinc-400">Đã lên R2:</span>
+            <span id="stat-r2" class="font-bold text-cyan-300">0</span>
+          </div>
+        </div>
+
+        <button onclick="openR2Modal()" class="flex items-center gap-1.5 text-xs font-medium bg-cyan-950/80 hover:bg-cyan-900 text-cyan-300 px-3 py-2 rounded-lg border border-cyan-700/60 transition shadow-sm">
+          <i data-lucide="cloud" class="w-4 h-4 text-cyan-400"></i>
+          <span>Cấu hình Cloudflare R2</span>
+        </button>
+
+        <button onclick="cleanLocalCache()" class="flex items-center gap-1.5 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-2 rounded-lg border border-zinc-700 transition" title="Xóa toàn bộ video tạm cục bộ để tiết kiệm dung lượng">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-400"></i>
+          <span class="hidden sm:inline">Dọn sạch ổ cứng</span>
+        </button>
+
+        <button onclick="openFolder()" class="flex items-center gap-1.5 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-2 rounded-lg border border-zinc-700 transition">
+          <i data-lucide="folder-open" class="w-4 h-4 text-amber-400"></i>
+          <span class="hidden sm:inline">Thư mục Video</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 py-6 flex-1 w-full flex flex-col gap-6">
+
+    <!-- Navigation Tabs -->
+    <div class="flex border-b border-zinc-800 gap-6 text-sm">
+      <button id="tab-btn-crawl" onclick="switchMainTab('crawl')" class="pb-3 font-semibold text-indigo-400 border-b-2 border-indigo-500 flex items-center gap-2">
+        <i data-lucide="search" class="w-4 h-4"></i>
+        Bảng điều khiển Quét & Tải
+      </button>
+      <button id="tab-btn-library" onclick="switchMainTab('library')" class="pb-3 font-semibold text-zinc-400 hover:text-zinc-200 border-b-2 border-transparent flex items-center gap-2">
+        <i data-lucide="database" class="w-4 h-4"></i>
+        Kho Video Staging R2 (<span id="lib-count-badge">0</span>)
+      </button>
+    </div>
+
+    <!-- VIEW 1: CRAWL & DOWNLOAD DASHBOARD -->
+    <div id="view-crawl" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- LEFT COLUMN: SETTINGS & TRIGGER (5 COLS) -->
+      <div class="lg:col-span-5 flex flex-col gap-4">
+        <div class="bg-zinc-900/90 rounded-2xl p-5 border border-zinc-800 shadow-xl flex flex-col gap-4">
+          <h2 class="text-sm font-bold text-zinc-200 uppercase tracking-wider flex items-center gap-2">
+            <i data-lucide="sliders" class="w-4 h-4 text-indigo-400"></i> Cấu hình Quét & Tải
+          </h2>
+
+          <!-- Platform Selection -->
+          <div>
+            <label class="block text-xs font-semibold text-zinc-400 mb-2">1. Chọn Nền tảng</label>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="cursor-pointer">
+                <input type="radio" name="platform" value="youtube" checked class="peer sr-only">
+                <div class="p-3 rounded-xl border border-zinc-700 peer-checked:border-red-500 peer-checked:bg-red-500/10 flex items-center gap-2.5 transition">
+                  <div class="w-7 h-7 rounded-lg bg-red-600/20 text-red-500 flex items-center justify-center font-bold text-sm">
+                    <i data-lucide="youtube" class="w-4 h-4"></i>
+                  </div>
+                  <div>
+                    <div class="text-xs font-bold text-zinc-200">YouTube</div>
+                    <div class="text-[10px] text-zinc-400">Tìm kiếm, Playlist, Kênh</div>
+                  </div>
+                </div>
+              </label>
+
+              <label class="cursor-pointer">
+                <input type="radio" name="platform" value="tiktok" class="peer sr-only">
+                <div class="p-3 rounded-xl border border-zinc-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/10 flex items-center gap-2.5 transition">
+                  <div class="w-7 h-7 rounded-lg bg-cyan-600/20 text-cyan-400 flex items-center justify-center font-bold text-sm">
+                    <i data-lucide="video" class="w-4 h-4"></i>
+                  </div>
+                  <div>
+                    <div class="text-xs font-bold text-zinc-200">TikTok</div>
+                    <div class="text-[10px] text-zinc-400">Phim bộ Drama, Series</div>
+                  </div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- TikTok Login Alert Banner -->
+          <div id="tiktok-login-alert" class="hidden p-3 rounded-xl bg-rose-950/40 border border-rose-600/40 text-xs text-rose-200 flex items-start gap-2.5">
+            <i data-lucide="alert-circle" class="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5"></i>
+            <div class="flex-1 flex flex-col gap-1">
+              <span class="font-bold">Yêu cầu Đăng nhập TikTok trước khi cào:</span>
+              <span class="text-[11px] text-rose-300/80">TikTok chặn xem các tập phim nếu chưa đăng nhập. Vui lòng bấm đăng nhập để mở khóa 100% video gốc.</span>
+              <div>
+                <button type="button" onclick="openTikTokModal()" class="mt-1 bg-rose-600 hover:bg-rose-500 text-white font-bold px-3 py-1 rounded-lg text-xs flex items-center gap-1.5 transition">
+                  <i data-lucide="key" class="w-3.5 h-3.5"></i> Kết nối Cookie TikTok ngay
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Query Input (No hardcoded values) -->
+          <div>
+            <label id="query-label" class="block text-xs font-semibold text-zinc-400 mb-1.5">
+              2. Đường dẫn (URL) Video hoặc Playlist
+            </label>
+            <div class="relative">
+              <input type="text" id="input-query" placeholder="Dán link tập phim TikTok hoặc playlist YouTube..." 
+                class="w-full bg-zinc-950 border border-zinc-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition">
+              <button type="button" onclick="pasteFromClipboard()" title="Dán từ Clipboard" class="absolute right-2.5 top-2.5 text-zinc-400 hover:text-zinc-200 text-xs flex items-center gap-1 bg-zinc-800 px-2 py-0.5 rounded">
+                <i data-lucide="clipboard-paste" class="w-3.5 h-3.5"></i>
+                <span class="text-[10px]">Dán</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Filters: Count, Duration & Max Size -->
+          <div class="grid grid-cols-3 gap-2.5 pt-1">
+            <div>
+              <label class="block text-xs font-semibold text-zinc-400 mb-1.5">Số video (Max)</label>
+              <select id="select-count" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-zinc-200 outline-none">
+                <option value="0" selected>Toàn bộ tập</option>
+                <option value="5">5 tập</option>
+                <option value="10">10 tập</option>
+                <option value="20">20 tập</option>
+                <option value="50">50 tập</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-zinc-400 mb-1.5">Hạn mức tải</label>
+              <select id="select-max-size" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-amber-400 font-bold outline-none">
+                <option value="2048" selected>2 GB</option>
+                <option value="5120">5 GB</option>
+                <option value="10240">10 GB</option>
+                <option value="0">Không giới hạn</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-zinc-400 mb-1.5">Định dạng</label>
+              <select id="select-duration" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-zinc-200 outline-none">
+                <option value="all">Tất cả</option>
+                <option value="long">Video dài (>1m)</option>
+                <option value="shorts">Dọc / Shorts (<60s)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Cloudflare R2 Auto-Upload & Options Checkboxes -->
+          <div class="flex flex-col gap-2.5 pt-2 border-t border-zinc-800/80">
+            <label class="flex items-center gap-2.5 cursor-pointer text-xs p-2 rounded-xl bg-cyan-950/30 border border-cyan-800/40">
+              <input type="checkbox" id="check-auto-r2" checked class="rounded bg-zinc-900 border-zinc-700 text-cyan-500 focus:ring-0">
+              <div class="flex flex-col">
+                <span class="font-semibold text-cyan-300 flex items-center gap-1.5">
+                  <i data-lucide="cloud-upload" class="w-3.5 h-3.5 text-cyan-400"></i>
+                  Tự động đẩy lên Cloudflare R2 CDN sau khi tải
+                </span>
+                <span class="text-[10px] text-zinc-400">Lưu vào bucket <code>ai-films-storage</code> (0đ tiền băng thông tải ra)</span>
+              </div>
+            </label>
+
+            <label class="flex items-center gap-2 cursor-pointer text-xs text-zinc-300">
+              <input type="checkbox" id="check-skip-existing" checked class="rounded bg-zinc-900 border-zinc-700 text-indigo-600 focus:ring-0">
+              <span>Tránh cào trùng (Tự động bỏ qua video đã có trong database)</span>
+            </label>
+          </div>
+
+          <!-- Trigger Action Buttons: 2-Step Workflow -->
+          <div class="flex flex-col gap-2.5 pt-2">
+            <!-- Step 1: Scan Button -->
+            <button id="btn-scan" onclick="startScan()" class="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 text-xs transition">
+              <i data-lucide="search" class="w-4 h-4 text-white"></i>
+              <span id="btn-scan-text">BƯỚC 1: QUÉT TÌM CÁC TẬP PHIM</span>
+            </button>
+
+            <!-- Step 2: Download Selected Container (Displays after scanning) -->
+            <div id="step-2-container" class="hidden flex flex-col gap-2.5 p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 transition">
+              <div class="flex items-center justify-between text-[11px] text-zinc-300">
+                <span class="font-semibold text-emerald-400 flex items-center gap-1">
+                  <i data-lucide="check-circle" class="w-3.5 h-3.5 text-emerald-400"></i>
+                  Quét xong! Xem & chọn tập bên phải:
+                </span>
+                <div class="flex gap-2 text-[10px]">
+                  <button type="button" onclick="selectAllScanned(true)" class="text-indigo-400 hover:underline">Chọn hết</button>
+                  <span class="text-zinc-600">•</span>
+                  <button type="button" onclick="selectAllScanned(false)" class="text-zinc-400 hover:underline">Bỏ chọn</button>
+                </div>
+              </div>
+
+              <!-- Tùy chỉnh tên hoặc chọn Bộ Phim (Series) -->
+              <div class="p-2.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <label class="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
+                    <i data-lucide="film" class="w-3.5 h-3.5 text-indigo-400"></i>
+                    Đặt tên hoặc gán vào Bộ Phim (Series):
+                  </label>
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <input type="text" id="input-series-name" placeholder="Tên bộ phim (vd: Những Bạn Cực Đẹp Khó Giấu Quá)..." class="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-500">
+                  <div class="flex items-center gap-1.5 text-[10px] text-zinc-400">
+                    <span class="flex-shrink-0">Hoặc chọn bộ có sẵn:</span>
+                    <select id="select-existing-series" onchange="onSelectExistingSeries()" class="flex-1 bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 outline-none truncate">
+                      <option value="">-- Chọn bộ phim đã có trong database --</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex gap-2">
+                <button id="btn-download-selected" onclick="startDownloadSelected()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 rounded-xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 text-xs transition">
+                  <i data-lucide="download" class="w-4 h-4 fill-white"></i>
+                  <span>BƯỚC 2: TẢI & ĐẨY LÊN R2 (<span id="selected-count-badge">0</span>)</span>
+                </button>
+                <button id="btn-stop" onclick="stopCurrentTask()" disabled class="px-4 py-3 rounded-xl bg-zinc-800 text-zinc-500 font-semibold text-xs border border-zinc-700 flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="square" class="w-3.5 h-3.5"></i>
+                  Dừng
+                </button>
+              </div>
+            </div>
+
+            <!-- Quick Link Extractor Button -->
+            <button id="btn-extract" onclick="extractAllLinks()" class="w-full bg-zinc-800/80 hover:bg-zinc-700/80 text-indigo-300 hover:text-indigo-200 font-medium py-2 rounded-xl border border-zinc-700 flex items-center justify-center gap-1.5 text-xs transition">
+              <i data-lucide="link" class="w-3.5 h-3.5"></i>
+              <span>Xuất danh sách Link ra file .txt</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN: LIVE STATUS & LOGS (7 COLS) -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+
+        <!-- Active Task Header & Progress -->
+        <div class="bg-zinc-900/90 rounded-2xl p-5 border border-zinc-800 shadow-xl flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-zinc-200 uppercase tracking-wider flex items-center gap-2">
+              <i data-lucide="activity" class="w-4 h-4 text-emerald-400"></i> Tiến trình Thực hiện
+            </h2>
+            <div id="task-badge" class="text-xs px-2.5 py-1 rounded-full font-semibold bg-zinc-800 text-zinc-400">
+              Đang chờ lệnh
+            </div>
+          </div>
+
+          <!-- Video Items List -->
+          <div class="flex flex-col gap-2 max-h-[320px] overflow-y-auto pr-1" id="items-container">
+            <div class="py-12 text-center text-zinc-500 text-xs flex flex-col items-center gap-2">
+              <i data-lucide="inbox" class="w-8 h-8 text-zinc-600"></i>
+              <span>Chưa có nhiệm vụ nào. Nhập link/từ khóa rồi bấm "QUÉT TẬP PHIM".</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Real-time Console Log -->
+        <div class="bg-zinc-900/90 rounded-2xl p-4 border border-zinc-800 shadow-xl flex flex-col gap-2">
+          <div class="flex items-center justify-between text-xs font-semibold text-zinc-400">
+            <span class="flex items-center gap-1.5">
+              <i data-lucide="terminal" class="w-3.5 h-3.5 text-zinc-500"></i>
+              Nhật ký xử lý (Live Console)
+            </span>
+            <div class="flex items-center gap-2">
+              <!-- Log View Mode Switcher -->
+              <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-[10px]">
+                <button type="button" onclick="setLogViewMode('compact')" id="log-mode-compact" class="px-2.5 py-0.5 rounded-md bg-indigo-600 text-white font-bold transition shadow-sm">
+                  Thu gọn (Mặc định)
+                </button>
+                <button type="button" onclick="setLogViewMode('detailed')" id="log-mode-detailed" class="px-2.5 py-0.5 rounded-md text-zinc-400 hover:text-zinc-200 font-medium transition">
+                  Chi tiết
+                </button>
+              </div>
+              <button onclick="clearLogs()" class="hover:text-zinc-200 text-[10px] text-zinc-500">Xóa log</button>
+            </div>
+          </div>
+          <div id="console-logs" class="bg-zinc-950 font-mono text-[11px] p-3 rounded-xl border border-zinc-800/80 h-48 overflow-y-auto text-zinc-300 flex flex-col gap-1">
+            <div class="text-zinc-600">// Sẵn sàng khởi động trình thu thập video...</div>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
+    <!-- VIEW 2: STAGING CLIPS / DOWNLOADED LIBRARY -->
+    <div id="view-library" class="hidden flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-zinc-900/90 p-4 rounded-2xl border border-zinc-800">
+        <div>
+          <h2 class="text-base font-bold text-zinc-100 flex items-center gap-2">
+            <span>Bảng Staging Video (crawled_clips)</span>
+            <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 font-semibold border border-indigo-500/20">Chuẩn App Phim AI</span>
+          </h2>
+          <p class="text-xs text-zinc-400">Toàn bộ video đã cào, lưu key R2 và sẵn sàng đồng bộ sang ứng dụng chiếu phim.</p>
+        </div>
+
+        <!-- Filter tabs & Batch actions -->
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Series Filter Dropdown -->
+          <div class="flex items-center gap-1.5">
+            <select id="library-series-filter" onchange="onFilterSeriesChange()" class="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-zinc-200 outline-none max-w-[220px] truncate focus:border-indigo-500">
+              <option value="">-- Tất cả bộ phim --</option>
+            </select>
+          </div>
+
+          <div class="flex bg-zinc-950 p-1 rounded-xl border border-zinc-800 text-xs">
+            <button onclick="filterClips('ALL')" id="filter-btn-all" class="px-3 py-1 rounded-lg bg-indigo-600 text-white font-medium">Tất cả</button>
+            <button onclick="filterClips('UPLOADED')" id="filter-btn-uploaded" class="px-3 py-1 rounded-lg text-zinc-400 hover:text-zinc-200 font-medium">Đã lên R2</button>
+            <button onclick="filterClips('FETCHED')" id="filter-btn-fetched" class="px-3 py-1 rounded-lg text-zinc-400 hover:text-zinc-200 font-medium">Chưa lên R2</button>
+            <button onclick="filterClips('FAILED')" id="filter-btn-failed" class="px-3 py-1 rounded-lg text-zinc-400 hover:text-zinc-200 font-medium">Bị lỗi / Thiếu</button>
+          </div>
+          <button id="btn-retry-failed" onclick="retryFailedEpisodes()" class="hidden flex items-center gap-1.5 text-xs bg-rose-600 hover:bg-rose-500 text-white px-3 py-2 rounded-xl font-semibold shadow-lg shadow-rose-600/20 transition">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Tải lại các tập lỗi (<span id="failed-badge-count">0</span>)
+          </button>
+          <button onclick="uploadAllUnUploaded()" class="flex items-center gap-1.5 text-xs bg-cyan-600 hover:bg-cyan-500 text-white px-3 py-2 rounded-xl font-semibold shadow-lg shadow-cyan-600/20 transition">
+            <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Đẩy hết lên R2
+          </button>
+          <button onclick="deleteCurrentSeries()" id="btn-delete-series" class="hidden flex items-center gap-1.5 text-xs bg-zinc-800 hover:bg-rose-950 text-zinc-400 hover:text-rose-400 px-3 py-2 rounded-xl border border-zinc-700 transition" title="Xóa bộ phim này khỏi database">
+            <i data-lucide="trash" class="w-3.5 h-3.5"></i> Xóa bộ
+          </button>
+          <button onclick="loadLibrary()" class="flex items-center gap-1.5 text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-2 rounded-xl border border-zinc-700 transition" title="Tải lại danh sách">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Library Grid -->
+      <div id="library-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <!-- Rendered by JS -->
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Cloudflare R2 Settings Modal -->
+  <div id="r2-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col">
+      <div class="p-4 border-b border-zinc-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-cyan-600/20 text-cyan-400 flex items-center justify-center">
+            <i data-lucide="cloud" class="w-4 h-4"></i>
+          </div>
+          <h3 class="text-xs font-bold text-zinc-200">Cấu hình Cloudflare R2 Storage</h3>
+        </div>
+        <button onclick="closeR2Modal()" class="text-zinc-400 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-3 text-xs">
+        <div>
+          <label class="block font-semibold text-zinc-400 mb-1">R2 Bucket Name</label>
+          <input type="text" id="cfg-r2-bucket" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-zinc-200 outline-none">
+        </div>
+        <div>
+          <label class="block font-semibold text-zinc-400 mb-1">Public Development URL (hoặc Custom Domain CDN)</label>
+          <input type="text" id="cfg-r2-public-domain" placeholder="https://pub-xxxx.r2.dev" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-zinc-200 outline-none">
+          <p class="text-[10px] text-zinc-500 mt-1">Đường link này dùng để App chiếu phim phát trực tiếp video cho người dùng.</p>
+        </div>
+        <div>
+          <label class="block font-semibold text-zinc-400 mb-1">Account ID</label>
+          <input type="text" id="cfg-r2-account-id" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-zinc-200 outline-none">
+        </div>
+        <div>
+          <label class="block font-semibold text-zinc-400 mb-1">Access Key ID</label>
+          <input type="text" id="cfg-r2-access-key" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-zinc-200 outline-none">
+        </div>
+        <div>
+          <label class="block font-semibold text-zinc-400 mb-1">Secret Access Key</label>
+          <input type="password" id="cfg-r2-secret-key" placeholder="Nhập secret key mới nếu muốn đổi..." class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-zinc-200 outline-none">
+        </div>
+
+        <div id="r2-test-result" class="hidden p-2.5 rounded-xl text-[11px] font-mono"></div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-zinc-800">
+          <button type="button" onclick="testR2Connection()" id="btn-test-r2" class="bg-zinc-800 hover:bg-zinc-700 text-cyan-300 font-semibold px-3 py-2 rounded-xl flex items-center gap-1.5 transition">
+            <i data-lucide="zap" class="w-3.5 h-3.5"></i> Kiểm tra kết nối
+          </button>
+          <button type="button" onclick="saveR2Settings()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition">
+            <i data-lucide="save" class="w-3.5 h-3.5"></i> Lưu cấu hình
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Video Player Modal -->
+  <div id="video-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl flex flex-col">
+      <div class="p-4 border-b border-zinc-800 flex items-center justify-between">
+        <h3 id="modal-video-title" class="text-xs font-bold text-zinc-200 truncate pr-4">Video Player</h3>
+        <button onclick="closeModal()" class="text-zinc-400 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="bg-black aspect-video flex items-center justify-center">
+        <video id="modal-video-player" controls autoplay class="w-full h-full max-h-[70vh]"></video>
+      </div>
+      <div class="p-4 bg-zinc-950 text-xs text-zinc-400 flex flex-col gap-2">
+        <div class="flex justify-between items-center">
+          <span id="modal-video-meta"></span>
+          <div class="flex gap-3">
+            <button id="modal-copy-r2-btn" class="text-cyan-400 hover:underline">Sao chép link R2</button>
+            <button onclick="openFolder()" class="text-indigo-400 hover:underline">Mở thư mục file</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Links Extractor Modal -->
+  <div id="links-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-4xl w-full max-h-[85vh] overflow-hidden shadow-2xl flex flex-col">
+      <div class="p-4 border-b border-zinc-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-indigo-600/20 text-indigo-400 flex items-center justify-center">
+            <i data-lucide="list-video" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 id="links-modal-title" class="text-xs font-bold text-zinc-200 truncate">Danh Sách Link Đã Cào Được</h3>
+            <p id="links-modal-count" class="text-[11px] text-zinc-400">0 video tìm thấy</p>
+          </div>
+        </div>
+        <button onclick="closeLinksModal()" class="text-zinc-400 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="px-4 py-2.5 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2">
+          <button onclick="copyAllLinks()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Sao chép toàn bộ Link
+          </button>
+          <button onclick="downloadLinksTxt()" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium px-3 py-1.5 rounded-lg border border-zinc-700 flex items-center gap-1.5 transition">
+            <i data-lucide="file-text" class="w-3.5 h-3.5"></i> Xuất file .txt
+          </button>
+        </div>
+        <button onclick="downloadAllFromModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-1.5 rounded-lg flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i> Tải Toàn Bộ Danh Sách Này
+        </button>
+      </div>
+
+      <div id="links-list-body" class="p-4 overflow-y-auto flex flex-col gap-2 flex-1 text-xs font-mono">
+        <!-- Rendered by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- TikTok Cookie & Login Modal -->
+  <div id="tiktok-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col">
+      <div class="p-4 border-b border-zinc-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-rose-600/20 text-rose-400 flex items-center justify-center font-bold">
+            <i data-lucide="key" class="w-4 h-4"></i>
+          </div>
+          <h3 class="text-xs font-bold text-zinc-200">Xác thực Cookie TikTok (Mở khóa phim bộ)</h3>
+        </div>
+        <button onclick="closeTikTokModal()" class="text-zinc-400 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-4 text-xs">
+        <!-- Phương pháp 1: Tự động trích xuất từ Chrome -->
+        <div class="p-4 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-zinc-200 flex items-center gap-1.5">
+              <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
+              Cách 1: Tự động trích xuất từ Google Chrome trên máy
+            </span>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold">Tự động</span>
+          </div>
+          <p class="text-[11px] text-zinc-400 leading-relaxed">
+            Tool sẽ tự động quét các profile Chrome trên máy tính của bạn để đọc và giải mã Cookie TikTok đã đăng nhập sẵn.
+          </p>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="extractFromChrome()" id="btn-extract-chrome" class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> Trích xuất ngay từ Chrome
+            </button>
+          </div>
+          <div id="extract-chrome-msg" class="hidden p-2.5 rounded-xl text-[11px] leading-relaxed"></div>
+        </div>
+
+        <!-- Phương pháp 2: Dán Cookie / SessionID trực tiếp (Không cần tắt Chrome) -->
+        <div class="p-4 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-zinc-200 flex items-center gap-1.5">
+              <i data-lucide="clipboard" class="w-4 h-4 text-cyan-400"></i>
+              Cách 2: Dán chuỗi Cookie hoặc giá trị sessionid (Nhanh nhất)
+            </span>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-semibold">Không cần đóng Chrome</span>
+          </div>
+          <p class="text-[11px] text-zinc-400 leading-relaxed">
+            Trên Chrome bạn đang mở TikTok: Bấm <b>F12</b> $\rightarrow$ <b>Application</b> $\rightarrow$ <b>Cookies</b> $\rightarrow$ <code>tiktok.com</code> $\rightarrow$ Copy giá trị của <b>sessionid</b> rồi dán vào đây:
+          </p>
+          <textarea id="input-cookie-paste" rows="2" placeholder="Dán giá trị sessionid hoặc toàn bộ chuỗi cookie vào đây..." class="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 outline-none font-mono focus:border-indigo-500"></textarea>
+          <div class="flex justify-end">
+            <button type="button" onclick="savePastedCookie()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-1.5 rounded-xl flex items-center gap-1.5 transition">
+              <i data-lucide="save" class="w-3.5 h-3.5"></i> Lưu Cookie này
+            </button>
+          </div>
+        </div>
+
+        <!-- Phương pháp 3: Mở cửa sổ quét QR -->
+        <div class="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
+          <div class="flex flex-col">
+            <span class="font-semibold text-zinc-300">Cách 3: Mở cửa sổ Chrome quét mã QR</span>
+            <span class="text-[10px] text-zinc-500">Mở một cửa sổ đăng nhập riêng biệt để quét QR bằng app TikTok trên điện thoại</span>
+          </div>
+          <button type="button" onclick="startTikTokLogin()" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium px-3 py-1.5 rounded-lg border border-zinc-700 transition">
+            Quét mã QR
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+  <script>
+    lucide.createIcons();
+  </script>
+</body>
+</html>

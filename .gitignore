@@ -1,0 +1,30 @@
+# Credentials & Sensitive Configs
+r2_config.json
+tiktok_cookies.json
+.env
+
+# Downloads & Database
+downloads/
+tiktok_user_data/
+*.db
+*.sqlite3
+
+# Python cache & virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

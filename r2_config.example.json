@@ -1,0 +1,10 @@
+{
+  "account_id": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "access_key_id": "YOUR_R2_ACCESS_KEY_ID",
+  "secret_access_key": "YOUR_R2_SECRET_ACCESS_KEY",
+  "endpoint_url": "https://<account_id>.r2.cloudflarestorage.com",
+  "bucket_name": "ai-films-storage",
+  "public_domain": "https://pub-xxxx.r2.dev",
+  "auto_upload": true,
+  "delete_local_after_upload": true
+}
