@@ -14,7 +14,7 @@ from crawler.database import (
     get_failed_clips_by_series, delete_clips_by_series
 )
 from crawler.config import load_r2_config, save_r2_config
-from crawler.r2_storage import upload_clip_to_r2, test_r2_connection
+from crawler.r2_storage import upload_clip_to_r2, test_r2_connection, trigger_backend_sync
 from crawler.tiktok_auth import (
     check_tiktok_login_status_async, open_login_browser_and_capture_cookies, 
     clear_cookies, extract_tiktok_cookies_from_local_chrome, parse_and_save_cookie_string
@@ -235,6 +235,8 @@ class R2ConfigUpdate(BaseModel):
     endpoint_url: Optional[str] = None
     bucket_name: Optional[str] = None
     public_domain: Optional[str] = None
+    region: Optional[str] = None
+    force_path_style: Optional[bool] = None
     auto_upload: Optional[bool] = None
 
 @app.post("/api/r2/config")
@@ -265,11 +267,17 @@ def upload_batch_endpoint(req: BatchUploadRequest, bg_tasks: BackgroundTasks):
         raise HTTPException(status_code=400, detail="Danh sách clip rỗng.")
     
     def do_batch_upload(ids):
+        uploaded_any = False
         for cid in ids:
             try:
-                upload_clip_to_r2(cid)
+                upload_clip_to_r2(cid, sync_backend=False)
+                uploaded_any = True
             except Exception as e:
-                print(f"[Batch R2] Lỗi upload clip {cid}: {e}")
+                print(f"[Batch Storage] Lỗi upload clip {cid}: {e}")
+        if uploaded_any:
+            cfg = load_r2_config()
+            if cfg.get("auto_sync_backend", True):
+                trigger_backend_sync()
 
     bg_tasks.add_task(do_batch_upload, req.clip_ids)
     return {"status": "ok", "message": f"Đang bắt đầu tải {len(req.clip_ids)} video lên Cloudflare R2..."}

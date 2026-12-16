@@ -3,6 +3,7 @@ import json
 import re
 import unicodedata
 import boto3
+import requests
 import urllib.request
 import mimetypes
 from botocore.config import Config
@@ -72,36 +73,87 @@ def extract_genres_and_tags(title: str, series_title: str = "", raw_desc: str = 
 
 def get_s3_client():
     cfg = load_r2_config()
+    boto_cfg_kwargs = {
+        "signature_version": "s3v4",
+        "retries": {"max_attempts": 3, "mode": "standard"},
+    }
+    if cfg.get("force_path_style", True):
+        boto_cfg_kwargs["s3"] = {"addressing_style": "path"}
+
     client = boto3.client(
-        's3',
+        "s3",
         endpoint_url=cfg["endpoint_url"],
         aws_access_key_id=cfg["access_key_id"],
         aws_secret_access_key=cfg["secret_access_key"],
-        region_name='auto',
-        config=Config(
-            signature_version='s3v4',
-            retries={'max_attempts': 3, 'mode': 'standard'}
-        )
+        region_name=cfg.get("region") or "us-east-1",
+        config=Config(**boto_cfg_kwargs),
     )
     return client, cfg
 
 def test_r2_connection() -> dict:
-    """Kiểm tra kết nối và quyền đọc/ghi bucket R2."""
+    """Kiểm tra kết nối và quyền đọc/ghi bucket S3/MinIO."""
     try:
         client, cfg = get_s3_client()
         bucket = cfg["bucket_name"]
-        resp = client.list_objects_v2(Bucket=bucket, MaxKeys=1)
+        client.list_objects_v2(Bucket=bucket, MaxKeys=1)
         return {
             "success": True,
             "bucket": bucket,
-            "message": f"Kết nối R2 thành công đến bucket '{bucket}'."
+            "endpoint": cfg.get("endpoint_url"),
+            "message": f"Kết nối Storage thành công đến bucket '{bucket}' ({cfg.get('endpoint_url')})."
         }
     except Exception as e:
         return {
             "success": False,
             "error": str(e),
-            "message": f"Lỗi kết nối Cloudflare R2: {str(e)}"
+            "message": f"Lỗi kết nối Storage: {str(e)}"
         }
+
+
+def trigger_backend_sync(log_cb=None) -> dict:
+    """Gọi API backend POST /api/admin/films/sync-r2 để đồng bộ phim/tập mới vào PostgreSQL."""
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+        else:
+            print(f"[Backend Sync] {msg}")
+
+    cfg = load_r2_config()
+    api_url = (cfg.get("backend_api_url") or "").strip().rstrip("/")
+    email = (cfg.get("backend_admin_email") or "").strip()
+    password = (cfg.get("backend_admin_password") or "").strip()
+
+    if not api_url or not email or not password:
+        return {"skipped": True, "reason": "Chưa cấu hình BACKEND_API_URL / thông tin đăng nhập admin."}
+
+    try:
+        login_res = requests.post(
+            f"{api_url}/api/admin/auth/login",
+            json={"email": email, "password": password},
+            timeout=15,
+        )
+        login_res.raise_for_status()
+        login_data = login_res.json() if login_res.content else {}
+        token = (
+            login_data.get("access_token")
+            or login_data.get("token")
+            or (login_data.get("data") or {}).get("access_token")
+            or (login_data.get("data") or {}).get("token")
+        )
+        if not token:
+            raise ValueError("Không nhận được Bearer token từ /api/admin/auth/login")
+
+        sync_res = requests.post(
+            f"{api_url}/api/admin/films/sync-r2",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=60,
+        )
+        sync_res.raise_for_status()
+        log("✓ Đã kích hoạt đồng bộ backend (/api/admin/films/sync-r2) thành công.")
+        return {"success": True, "response": sync_res.json() if sync_res.content else {}}
+    except Exception as e:
+        log(f"Cảnh báo đồng bộ backend (/api/admin/films/sync-r2): {e}")
+        return {"success": False, "error": str(e)}
 
 def upload_file_to_r2(local_path: str, storage_key: str, content_type: str = None) -> str:
     """Tải một file từ máy tính lên Cloudflare R2 và trả về URL công khai."""
@@ -133,11 +185,12 @@ def upload_file_to_r2(local_path: str, storage_key: str, content_type: str = Non
         return f"{public_domain}/{storage_key}"
     return f"{cfg['endpoint_url']}/{bucket}/{storage_key}"
 
-def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
+def upload_clip_to_r2(clip_id: str, log_cb=None, sync_backend: bool = True) -> dict:
     """
-    Tải cả video MP4 và poster của một clip lên Cloudflare R2:
+    Tải cả video MP4, poster và .meta.json của một clip lên S3/MinIO:
     - Video -> raw/crawler/{platform}/{external_id}.mp4
     - Poster -> posters/crawler/{platform}/{external_id}.jpg
+    - Metadata -> raw/crawler/{platform}/{external_id}.meta.json
     Sau khi tải xong, cập nhật trạng thái UPLOADED vào database.
     """
     def log(msg):
@@ -269,7 +322,12 @@ def upload_clip_to_r2(clip_id: str, log_cb=None) -> dict:
         status="UPLOADED"
     )
 
-    log(f"✓ Hoàn tất đưa video [{ext_id}] lên Cloudflare R2! Trạng thái: UPLOADED")
+    log(f"✓ Hoàn tất đưa video [{ext_id}] lên Storage! Trạng thái: UPLOADED")
+
+    if sync_backend:
+        cfg = load_r2_config()
+        if cfg.get("auto_sync_backend", True):
+            trigger_backend_sync(log_cb=log_cb)
 
     return {
         "clip_id": clip_id,
